@@ -11,7 +11,7 @@ The app is built on findings from learning science about how people learn a new 
 | **Generation effect** | You remember more when you produce an answer than when you only read one. | The guesses, predictions and summaries |
 | **Self-explanation (Feynman)** | When you explain an idea in your own words, you find your gaps. | "Explain it back" with grading |
 | **Retrieval practice** | Recall from memory makes knowledge stronger than rereading does. | The summary from memory and the reviews |
-| **Spacing** | Reviews with longer and longer intervals stop you from forgetting. | The review schedule |
+| **Spacing** | Reviews with longer and longer intervals stop you from forgetting. | The review schedule, belief decay, the Progress page |
 | **Illusion of understanding** | Text that feels clear is not always understood. | The grading checks evidence, not only your feeling |
 | **Trusted sources** | You cannot check facts in a field that is new to you. | Lessons cite the paper and your references; the app checks each quote |
 
@@ -44,16 +44,26 @@ Each section has a summary and a guiding question, so you read with a purpose. B
 
 You write a summary of the paper from memory. The model compares it with the paper. It lists your strengths, gaps and errors, and gives you one challenge question.
 
-### Review (spacing)
+### Knowledge tracking (belief and spacing)
 
-Your mastery comes from your graded answers, not only from your self-rating:
+The app keeps a **belief** for each concept: P, the probability that you know it. Every graded answer goes into an append-only attempt log. The belief is derived from the log, so the app can rebuild it at any time (`POST /api/progress/rebuild`). The **Progress** page shows the belief, the predicted recall and the next due time for each concept, with its attempt log.
 
-| Grade | New mastery | Next review |
+**Mastery (Bayesian knowledge tracing).** An answer has a score: missing 0, partial 0.4, solid 0.8, excellent 1. After each answer, Bayes' rule updates P, and then a learning step adds a small gain. Defaults (from the spec; refit them on real data): prior 0.30, slip 0.10, guess 0.20, learn 0.15, mastery bar 0.90. One excellent answer takes P from 0.30 to 0.71; two take it to 0.93, which is mastery. A concept counts as Understood at P of 0.60 or more.
+
+**Self-ratings.** A rating in Diagnose sets a starting belief (New 0.30, Familiar 0.50, Understood 0.75, Mastered 0.85). It is a claim, not evidence, and never counts as mastery. The first graded answer replaces it.
+
+**Forgetting.** Before each update, and when the app shows P, P moves back toward the prior with a time constant of 30 days (longer for a concept with a high stability). A mastered concept stays mastered until a failed review.
+
+**Review schedule.** A mastered concept has a stability S in days; predicted recall is exp(−t / S). The concept is due when recall is under 85% (about 0.16 × S days after the last answer). S starts at 8 days, doubles after a correct review (score 0.8 or more), and halves after a failed review (score under 0.5, minimum 1 day). A failed review that leaves P under 0.90 also removes the mastery. This gives review gaps of about 1.3, 2.6, 5 and 10 days.
+
+A concept that is not mastered comes back for **practice** after 6 hours (failed answer) or 1 day.
+
+| Grade | Score | Effect |
 |---|---|---|
-| missing | Familiar | after 6 hours |
-| partial | Familiar | after 1 day |
-| solid | Understood | the previous interval × 2 (minimum 2 days) |
-| excellent | Mastered | the previous interval × 3 (minimum 3 days) |
+| missing | 0 | P falls; practise again in 6 hours |
+| partial | 0.4 | P rises a little; practise again in 1 day |
+| solid | 0.8 | P rises; Understood; a correct review doubles S |
+| excellent | 1 | P rises most; two in a row give mastery |
 
 In review mode, the app hides the lesson until you try to recall the concept.
 

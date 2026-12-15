@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { Link } from "react-router-dom";
-import type { Level, Mastery } from "../api";
+import type { Level, Mastery, Tracking } from "../api";
 
 /** Citation links ("#cite-N") get their own style: green when the quote is verified, red when not. */
 const mdComponents = {
@@ -134,6 +134,30 @@ export const LEVEL_LABEL: Record<Level, string> = {
 
 export function LevelBadge({ level }: { level: Level }) {
   return <span className={`badge l-${level}`}>{LEVEL_LABEL[level]}</span>;
+}
+
+export const pct = (p: number) => `${Math.round(p * 100)}%`;
+
+/** "now", "in 6 h", "in 1.3 days" for a due time; "overdue" is not needed: a past time is "now". */
+export function whenDue(iso: string | null | undefined): string {
+  if (!iso) return "–";
+  const hours = (Date.parse(iso) - Date.now()) / 3_600_000;
+  if (hours <= 0) return "now";
+  if (hours < 24) return `in ${Math.max(1, Math.round(hours))} h`;
+  const days = hours / 24;
+  return `in ${days < 10 ? days.toFixed(1).replace(/\.0$/, "") : Math.round(days)} days`;
+}
+
+/** What one answer did to the belief about the concept. */
+export function TrackingLine({ t }: { t: Tracking }) {
+  const next = t.dueKind === "review" ? "next review" : "practise again";
+  return (
+    <p className="muted small tracking-line">
+      {t.wasReview ? "Review. " : ""}Knowledge {pct(t.pBefore)} → <strong>{pct(t.p)}</strong>
+      {t.mastered ? " · mastered" : ""}
+      {t.dueAt ? ` · ${next} ${whenDue(t.dueAt)}` : ""}
+    </p>
+  );
 }
 
 export function ErrorBox({ error }: { error: string | null }) {

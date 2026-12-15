@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { q, q1, tx } from "./db.ts";
 import type { Critique, Extraction, Grade } from "./llm.ts";
 import { buildTermIndex, mentionedKeys } from "../shared/terms.ts";
+import * as tracker from "./tracker.ts";
 
 /**
  * Knowledge graph model
@@ -17,7 +18,7 @@ import { buildTermIndex, mentionedKeys } from "../shared/terms.ts";
  * attaches to what the learner already knows.
  */
 
-export type Mastery = "unknown" | "familiar" | "understood" | "mastered";
+export type Mastery = tracker.Mastery;
 export const MASTERY_ORDER: Mastery[] = ["unknown", "familiar", "understood", "mastered"];
 
 export function conceptKey(name: string): string {
@@ -31,7 +32,6 @@ export function conceptKey(name: string): string {
 }
 
 const now = () => new Date().toISOString();
-const daysFromNow = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString();
 
 // ---------- Profile ----------
 
@@ -403,13 +403,21 @@ export function getConcept(key: string, sourceId?: string) {
   };
 }
 
+/** Self-ratings from Diagnose. Each one is logged as a rating event and sets the belief (a claim, not evidence). */
 export function setMastery(ratings: { key: string; mastery: Mastery }[]) {
-  q(
-    `UNWIND $ratings AS r
-     MATCH (c:Concept {key: r.key})
-     SET c.mastery = r.mastery, c.selfRated = true, c.updatedAt = $at`,
-    { ratings, at: now() },
-  );
+  tx(() => {
+    for (const r of ratings) {
+      const at = now();
+      const row = beliefRow(r.key);
+      if (!row) continue;
+      const belief = tracker.apply(toBelief(row), { kind: "rating", at, mastery: r.mastery });
+      q(
+        "MATCH (c:Concept {key: $key}) CREATE (:Attempt {id: $id, kind: 'rating', at: $at, mastery: $mastery, pAfter: $p})-[:ON]->(c)",
+        { key: r.key, id: randomUUID(), at, mastery: r.mastery, p: belief.p },
+      );
+      saveBelief(r.key, belief);
+    }
+  });
 }
 
 export function getPaperPart(key: string, sourceId: string) {
@@ -477,62 +485,235 @@ export function saveLesson(key: string, lesson: object, sourceId: string | null)
   );
 }
 
-/** Spaced repetition: a correct explanation pushes the next review further out. */
-function schedule(level: Grade["level"], prevInterval: number) {
-  switch (level) {
-    case "excellent":
-      return Math.max(3, Math.round(prevInterval * 3));
-    case "solid":
-      return Math.max(2, Math.round(prevInterval * 2));
-    case "partial":
-      return 1;
-    case "missing":
-      return 0.25;
-  }
-}
+// ---------- Knowledge tracking (see tracker.ts) ----------
+//
+//   (:Attempt {kind: attempt|rating, at, score, level, mastery, pAfter, noteId, sourceId})-[:ON]->(:Concept)
+//
+// The Attempt log is the source of truth. The belief on the Concept (pKnown, obs, beliefAt, masteredAt,
+// stability, lastAttemptAt, lastScore, dueAt, dueKind, mastery) is derived and can be rebuilt with rebuildBeliefs().
 
-const MASTERY_FROM_GRADE: Record<Grade["level"], Mastery> = {
-  missing: "familiar",
-  partial: "familiar",
-  solid: "understood",
-  excellent: "mastered",
+const BELIEF_COLS = `c.pKnown AS pKnown, c.obs AS obs, c.beliefAt AS beliefAt, c.masteredAt AS masteredAt,
+  c.stability AS stability, c.lastAttemptAt AS lastAttemptAt, c.lastScore AS lastScore,
+  c.selfRated AS selfRated, c.mastery AS mastery`;
+
+type BeliefRow = {
+  pKnown: number | null;
+  obs: number | null;
+  beliefAt: string | null;
+  masteredAt: string | null;
+  stability: number | null;
+  lastAttemptAt: string | null;
+  lastScore: number | null;
+  selfRated: boolean | null;
+  mastery: Mastery;
 };
 
-export function recordAttempt(key: string, prompt: string, answer: string, grade: Pick<Grade, "level"> & object) {
-  const prev = q1<{ interval: number | null }>(
-    "MATCH (c:Concept {key: $key}) RETURN c.reviewInterval AS interval",
-    { key },
+const beliefRow = (key: string) => q1<BeliefRow>(`MATCH (c:Concept {key: $key}) RETURN ${BELIEF_COLS}`, { key });
+
+/** A concept without a stored belief has no evidence yet. */
+function toBelief(r: BeliefRow): tracker.Belief {
+  if (r.pKnown == null) return tracker.newBelief();
+  return {
+    p: r.pKnown,
+    n: r.obs ?? 0,
+    at: r.beliefAt,
+    masteredAt: r.masteredAt,
+    stability: r.stability,
+    lastAttemptAt: r.lastAttemptAt,
+    lastScore: r.lastScore,
+    selfRated: !!r.selfRated,
+    mastery: r.mastery,
+  };
+}
+
+function saveBelief(key: string, b: tracker.Belief) {
+  const due = tracker.due(b);
+  q(
+    `MATCH (c:Concept {key: $key})
+     SET c.pKnown = $p, c.obs = $n, c.beliefAt = $at, c.masteredAt = $masteredAt, c.stability = $stability,
+         c.lastAttemptAt = $lastAttemptAt, c.lastScore = $lastScore, c.selfRated = $selfRated,
+         c.mastery = $mastery, c.dueAt = $dueAt, c.dueKind = $dueKind, c.updatedAt = $at`,
+    {
+      key,
+      p: b.p,
+      n: b.n,
+      at: b.at,
+      masteredAt: b.masteredAt,
+      stability: b.stability,
+      lastAttemptAt: b.lastAttemptAt,
+      lastScore: b.lastScore,
+      selfRated: b.selfRated,
+      mastery: b.mastery,
+      dueAt: due?.at ?? null,
+      dueKind: due?.kind ?? null,
+    },
   );
-  const interval = schedule(grade.level, prev?.interval ?? 1);
+}
+
+/** Log an explain-back answer and update the belief. Returns the belief before and after. */
+export function recordAttempt(
+  key: string,
+  prompt: string,
+  answer: string,
+  grade: Pick<Grade, "level"> & { sourceId?: string | null },
+) {
+  const row = beliefRow(key);
+  const before = row ? toBelief(row) : tracker.newBelief();
+  const at = now();
+  const score = tracker.LEVEL_SCORE[grade.level];
+  const after = tracker.apply(before, { kind: "attempt", at, score });
+  const noteId = randomUUID();
   tx(() => {
     q(
       `MATCH (c:Concept {key: $key})
        CREATE (n:Note {id: $id, kind: 'explanation', prompt: $prompt, text: $answer, grade: $grade, createdAt: $at})-[:ABOUT]->(c)
-       SET c.mastery = $mastery, c.selfRated = false, c.reviewInterval = $interval, c.nextReview = $next,
-           c.updatedAt = $at, c.explanation = CASE WHEN $good THEN $answer ELSE c.explanation END`,
+       SET c.explanation = CASE WHEN $good THEN $answer ELSE c.explanation END`,
       {
         key,
-        id: randomUUID(),
+        id: noteId,
         prompt,
         answer,
         grade: JSON.stringify(grade),
-        at: now(),
-        mastery: MASTERY_FROM_GRADE[grade.level],
-        interval,
-        next: daysFromNow(interval),
+        at,
         good: grade.level === "solid" || grade.level === "excellent",
       },
     );
+    q(
+      `MATCH (c:Concept {key: $key})
+       CREATE (:Attempt {id: $id, kind: 'attempt', at: $at, score: $score, level: $level, pAfter: $p,
+                         noteId: $noteId, sourceId: $sourceId, review: $review})-[:ON]->(c)`,
+      {
+        key,
+        id: randomUUID(),
+        at,
+        score,
+        level: grade.level,
+        p: after.p,
+        noteId,
+        sourceId: grade.sourceId ?? null,
+        review: !!before.masteredAt,
+      },
+    );
+    saveBelief(key, after);
   });
+  const due = tracker.due(after);
+  return { pBefore: before.p, p: after.p, mastery: after.mastery, mastered: !!after.masteredAt, wasReview: !!before.masteredAt, dueAt: due?.at ?? null, dueKind: due?.kind ?? null };
 }
 
+/** Concepts that are due: mastered concepts whose predicted recall is under the bar, and concepts to practise again. */
 export function dueReviews() {
   return q(
     `MATCH (c:Concept)
-     WHERE c.nextReview IS NOT NULL AND c.nextReview <= $now
-     RETURN c.key AS key, c.name AS name, c.definition AS definition, c.mastery AS mastery, c.nextReview AS nextReview
+     WHERE c.dueAt IS NOT NULL AND c.dueAt <= $now
+     RETURN c.key AS key, c.name AS name, c.definition AS definition, c.mastery AS mastery,
+            c.dueAt AS nextReview, c.dueKind AS kind
      ORDER BY nextReview`,
     { now: now() },
+  );
+}
+
+/** Rebuild the belief of each concept (or of the given concepts) from its attempt log. Returns the count. */
+export function rebuildBeliefs(only?: Set<string>): number {
+  const rows = q<{ key: string; kind: "attempt" | "rating"; at: string; score: number | null; mastery: Mastery | null }>(
+    `MATCH (a:Attempt)-[:ON]->(c:Concept)
+     RETURN c.key AS key, a.kind AS kind, a.at AS at, a.score AS score, a.mastery AS mastery
+     ORDER BY at`,
+  );
+  const byKey = new Map<string, tracker.TrackEvent[]>();
+  for (const r of rows) {
+    if (only && !only.has(r.key)) continue;
+    const list = byKey.get(r.key) ?? [];
+    list.push(
+      r.kind === "rating"
+        ? { kind: "rating", at: r.at, mastery: r.mastery ?? "unknown" }
+        : { kind: "attempt", at: r.at, score: r.score ?? 0 },
+    );
+    byKey.set(r.key, list);
+  }
+  tx(() => {
+    for (const [key, events] of byKey) saveBelief(key, tracker.replay(events));
+  });
+  return byKey.size;
+}
+
+/**
+ * One-time move of data made before the tracker: each graded explanation (Note) becomes an Attempt,
+ * and a self-rating that is still the latest word becomes a rating. Then the belief is rebuilt.
+ */
+export function backfillAttempts() {
+  const have = new Set(q<{ key: string }>("MATCH (:Attempt)-[:ON]->(c:Concept) RETURN DISTINCT c.key AS key").map((r) => r.key));
+  const notes = q<{ key: string; id: string; at: string; grade: string; sourceId: string | null }>(
+    `MATCH (n:Note {kind: 'explanation'})-[:ABOUT]->(c:Concept)
+     RETURN c.key AS key, n.id AS id, n.createdAt AS at, n.grade AS grade`,
+  );
+  const rated = q<{ key: string; mastery: Mastery; at: string | null }>(
+    "MATCH (c:Concept) WHERE c.selfRated = true RETURN c.key AS key, c.mastery AS mastery, c.updatedAt AS at",
+  );
+  const touched = new Set<string>();
+  tx(() => {
+    for (const n of notes) {
+      if (have.has(n.key)) continue;
+      const g = JSON.parse(n.grade) as { level?: tracker.Level; sourceId?: string | null };
+      if (!g.level || !(g.level in tracker.LEVEL_SCORE)) continue;
+      q(
+        `MATCH (c:Concept {key: $key})
+         CREATE (:Attempt {id: $id, kind: 'attempt', at: $at, score: $score, level: $level, noteId: $noteId, sourceId: $sourceId})-[:ON]->(c)`,
+        { key: n.key, id: randomUUID(), at: n.at, score: tracker.LEVEL_SCORE[g.level], level: g.level, noteId: n.id, sourceId: g.sourceId ?? null },
+      );
+      touched.add(n.key);
+    }
+    for (const r of rated) {
+      if (have.has(r.key)) continue;
+      q("MATCH (c:Concept {key: $key}) CREATE (:Attempt {id: $id, kind: 'rating', at: $at, mastery: $mastery})-[:ON]->(c)", {
+        key: r.key,
+        id: randomUUID(),
+        at: r.at ?? now(),
+        mastery: r.mastery,
+      });
+      touched.add(r.key);
+    }
+  });
+  if (touched.size) {
+    rebuildBeliefs(touched);
+    console.log(`Built the knowledge belief of ${touched.size} concepts from their answers.`);
+  }
+}
+
+/** Every concept with evidence, with its belief now (after decay), recall and next due time. */
+export function progress() {
+  const rows = q<BeliefRow & { key: string; name: string; dueAt: string | null; dueKind: string | null }>(
+    `MATCH (c:Concept) WHERE c.pKnown IS NOT NULL
+     RETURN c.key AS key, c.name AS name, c.dueAt AS dueAt, c.dueKind AS dueKind, ${BELIEF_COLS}`,
+  );
+  const at = now();
+  return rows.map((r) => {
+    const b = toBelief(r);
+    return {
+      key: r.key,
+      name: r.name,
+      mastery: b.mastery,
+      selfRated: b.selfRated,
+      attempts: b.n,
+      p: b.p,
+      pNow: tracker.pNow(b, at),
+      recall: tracker.recall(b, at),
+      stability: b.stability,
+      masteredAt: b.masteredAt,
+      lastAttemptAt: b.lastAttemptAt,
+      dueAt: r.dueAt,
+      dueKind: r.dueKind,
+    };
+  });
+}
+
+/** The attempt log of one concept, newest first. */
+export function attemptLog(key: string) {
+  return q(
+    `MATCH (a:Attempt)-[:ON]->(:Concept {key: $key})
+     RETURN a.id AS id, a.kind AS kind, a.at AS at, a.score AS score, a.level AS level,
+            a.mastery AS mastery, a.pAfter AS pAfter, a.review AS review, a.sourceId AS sourceId
+     ORDER BY at DESC`,
+    { key },
   );
 }
 

@@ -13,7 +13,7 @@ import {
   type Readiness,
 } from "../api";
 import { TermExclude } from "./terms";
-import { ConceptChip, ErrorBox, LevelBadge, List, MasteryBadge, Md, Spinner } from "./ui";
+import { ConceptChip, ErrorBox, LevelBadge, List, MasteryBadge, Md, Spinner, TrackingLine } from "./ui";
 
 /** Citation lists: [cN] markers point to the general part's sources, [pN] markers to the paper part's. */
 interface Cites {
@@ -456,6 +456,7 @@ export default function ConceptStudy({
             <h4>Feedback</h4>
             <LevelBadge level={grade.level} />
           </div>
+          {grade.tracking && <TrackingLine t={grade.tracking} />}
           <Md>{grade.whatIsRight}</Md>
           <List title="Gaps" items={grade.gaps.map((g) => cite(g, { paper: grade.evidence }, "gcite"))} tone="warn" />
           <List

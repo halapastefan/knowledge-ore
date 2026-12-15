@@ -6,6 +6,7 @@ import Library from "./pages/Library";
 import SourcePage from "./pages/SourcePage";
 import ConceptPage from "./pages/ConceptPage";
 import ReviewPage from "./pages/ReviewPage";
+import ProgressPage from "./pages/ProgressPage";
 import ProfilePage from "./pages/ProfilePage";
 import ReferencesPage from "./pages/ReferencesPage";
 import ReferenceView from "./pages/ReferenceView";
@@ -33,6 +34,7 @@ export default function App() {
           </NavLink>
           <NavLink to="/graph">Graph</NavLink>
           <NavLink to="/references">References</NavLink>
+          <NavLink to="/progress">Progress</NavLink>
           <NavLink to="/review">
             Review{due > 0 && <span className="count">{due}</span>}
           </NavLink>
@@ -46,6 +48,7 @@ export default function App() {
           <Route path="/concept/:key" element={<ConceptPage />} />
           <Route path="/graph" element={<Suspense fallback={null}><GraphPage /></Suspense>} />
           <Route path="/review" element={<ReviewPage />} />
+          <Route path="/progress" element={<ProgressPage />} />
           <Route path="/references" element={<ReferencesPage />} />
           <Route path="/references/:id" element={<ReferenceView />} />
           <Route path="/profile" element={<ProfilePage />} />

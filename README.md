@@ -31,6 +31,7 @@ The design follows a few well-supported findings from learning science:
 5. **Consolidate**: write a summary from memory; the model compares it with the paper and asks a critical question.
 
 The **Graph** page shows all concepts across papers, coloured by mastery. **Review** shows concepts due for recall.
+**Progress** shows what the app believes you know (per concept), predicted recall and the next review time.
 **References** holds textbooks, notes and surveys that lessons search and cite (see below).
 
 ## Grounded lessons
@@ -144,6 +145,7 @@ server/
   pdf.ts       PDF → Markdown with [Page N] markers: MinerU, else Docling, else unpdf
   mineru.ts    MinerU server client (task API, page batches, figures, LaTeX formulas)
   repo.ts      Knowledge graph queries (Cypher)
+  tracker.ts   Knowledge tracking: belief (Bayesian knowledge tracing), decay, review schedule. Pure; `npm test`
   library.ts   Reference library: chunking and BM25 search
   evidence.ts  Mechanical check of cited quotes
   db.ts        RelateDB connection and schema
@@ -179,13 +181,14 @@ data/       knowledge.rl (graph database) + pdfs/ and references/ (PDF + extract
 (:Concept)-[:PREREQUISITE_OF]->(:Concept)
 (:Concept)-[:RELATED {type}]->(:Concept)
 (:Note {kind: explanation|summary})-[:ABOUT]->(:Concept|:Source)
+(:Attempt {kind: attempt|rating, at, score, level})-[:ON]->(:Concept)   append-only log; the belief on the Concept is derived from it
 (:Reference)-[:HAS_CHUNK]->(:Chunk {heading, pageStart, pageEnd, text})
 ```
 
 Concepts merge across papers by a normalised name (`key`). The extraction prompt receives the names
 already in your graph, so the model reuses them when a new paper uses the same idea.
 
-Mastery levels: `unknown → familiar → understood → mastered`. Self-ratings from Diagnose are marked
+Mastery levels: `unknown → familiar → understood → mastered`, derived from the belief P (see methodology.md). Self-ratings from Diagnose are marked
 as unchecked until you explain the concept back.
 
 ## Ideas for later
@@ -195,3 +198,4 @@ as unchecked until you explain the concept back.
 - Web articles as sources, not only PDFs.
 - Highlighting in the PDF, with notes linked to concepts.
 - Streaming responses in the UI.
+- Knowledge tracking, next steps from the spec: a next-concept selector that logs its scores, credit and blame for prerequisites, item difficulty per bucket, a per-learner learning rate, and a simulator gate for tracker changes.

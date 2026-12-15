@@ -46,6 +46,7 @@ const SCHEMA = [
   "CREATE CONSTRAINT note_id IF NOT EXISTS FOR (n:Note) REQUIRE n.id IS UNIQUE",
   "CREATE CONSTRAINT reference_id IF NOT EXISTS FOR (n:Reference) REQUIRE n.id IS UNIQUE",
   "CREATE CONSTRAINT chunk_id IF NOT EXISTS FOR (n:Chunk) REQUIRE n.id IS UNIQUE",
+  "CREATE CONSTRAINT attempt_id IF NOT EXISTS FOR (n:Attempt) REQUIRE n.id IS UNIQUE",
 ];
 for (const stmt of SCHEMA) conn.query(stmt);
 conn.query("MERGE (p:Profile {id: 'me'}) ON CREATE SET p.background = ''");

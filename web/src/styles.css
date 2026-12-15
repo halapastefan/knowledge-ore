@@ -399,3 +399,22 @@ mark.ph-page { background: none; color: var(--muted); font-weight: 600; }
 .test-compare iframe { width: 100%; height: 560px; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
 .test-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 0.3rem; }
 @media (max-width: 900px) { .test-compare { grid-template-columns: 1fr; } }
+
+/* ---------- Progress ---------- */
+.tracking-line { margin: 0.2rem 0 0.6rem; }
+.progress-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.progress-table th { text-align: left; font-weight: 600; font-size: 0.78rem; color: var(--muted); padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); }
+.progress-table td { padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.progress-table tr.expandable { cursor: pointer; }
+.progress-table tr.expandable:hover td { background: var(--accent-soft); }
+.progress-table td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pbar { position: relative; width: 7rem; height: 0.6rem; background: var(--bg); border: 1px solid var(--border); border-radius: 99px; overflow: hidden; display: inline-block; vertical-align: middle; }
+.pbar i { position: absolute; inset: 0 auto 0 0; background: var(--m-understood); }
+.pbar i.now { background: var(--m-mastered); }
+.pbar i.ghost { background: color-mix(in srgb, var(--m-understood) 30%, transparent); }
+.pbar b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); opacity: 0.5; }
+.attempt-log { margin: 0.2rem 0 0.4rem; padding: 0.4rem 0.8rem; background: var(--bg); border-radius: 8px; font-size: 0.85rem; }
+.attempt-log div { display: flex; gap: 0.8rem; padding: 0.15rem 0; }
+.stat-row { display: flex; gap: 0.8rem; flex-wrap: wrap; margin: 0.8rem 0; }
+.stat { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.6rem 1rem; min-width: 7rem; }
+.stat strong { display: block; font-size: 1.4rem; }

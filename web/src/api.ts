@@ -254,8 +254,54 @@ export interface ChunkHit {
   preview: string;
 }
 
+/** What one answer did to the belief about the concept (server/tracker.ts). */
+export interface Tracking {
+  pBefore: number;
+  p: number;
+  mastery: Mastery;
+  mastered: boolean;
+  wasReview: boolean;
+  dueAt: string | null;
+  dueKind: "review" | "practice" | null;
+}
+
+/** One concept with evidence: the belief now, predicted recall and the next due time. */
+export interface ProgressRow {
+  key: string;
+  name: string;
+  mastery: Mastery;
+  selfRated: boolean;
+  attempts: number;
+  /** P(known) at the last event */
+  p: number;
+  /** P(known) now, after decay */
+  pNow: number;
+  /** predicted recall of a mastered concept */
+  recall: number | null;
+  /** days */
+  stability: number | null;
+  masteredAt: string | null;
+  lastAttemptAt: string | null;
+  dueAt: string | null;
+  dueKind: "review" | "practice" | null;
+}
+
+export interface AttemptLogRow {
+  id: string;
+  kind: "attempt" | "rating";
+  at: string;
+  score: number | null;
+  level: Level | null;
+  mastery: Mastery | null;
+  pAfter: number | null;
+  review: boolean | null;
+  sourceId: string | null;
+}
+
 export interface Grade {
   level: Level;
+  /** Only in the answer of the explain call. */
+  tracking?: Tracking;
   whatIsRight: string;
   gaps: string[];
   misconceptions: string[];
@@ -352,7 +398,13 @@ export const api = {
     }),
   explain: (key: string, prompt: string, answer: string, sourceId?: string) =>
     call<Grade>("POST", `/api/concepts/${encodeURIComponent(key)}/explain`, { prompt, answer, sourceId }),
-  review: () => call<{ key: string; name: string; definition: string; mastery: Mastery }[]>("GET", "/api/review"),
+  review: () =>
+    call<{ key: string; name: string; definition: string; mastery: Mastery; nextReview?: string; kind?: "review" | "practice" }[]>(
+      "GET",
+      "/api/review",
+    ),
+  progress: () => call<ProgressRow[]>("GET", "/api/progress"),
+  attemptLog: (key: string) => call<AttemptLogRow[]>("GET", `/api/progress/${encodeURIComponent(key)}/attempts`),
   graph: () => call<GraphData>("GET", "/api/graph"),
   terms: () => call<Term[]>("GET", "/api/terms"),
   references: () => call<ReferenceItem[]>("GET", "/api/references"),

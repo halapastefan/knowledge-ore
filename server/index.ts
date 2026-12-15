@@ -427,8 +427,8 @@ app.post("/api/concepts/:key/explain", async (c) => {
     const ok = checked.evidence.filter((e) => e.verified).length;
     console.log(`[grade] ${data.concept.name} (${paper.title}): ${grade.level}, ${ok}/${checked.evidence.length} quotes verified`);
   }
-  repo.recordAttempt(key, prompt, answer, checked);
-  return c.json(checked);
+  const tracking = repo.recordAttempt(key, prompt, answer, checked);
+  return c.json({ ...checked, tracking });
 });
 
 // ---------- Reference library ----------
@@ -676,6 +676,11 @@ app.delete("/api/references/:id", (c) => {
 });
 
 app.get("/api/review", (c) => c.json(repo.dueReviews()));
+
+// Knowledge tracking: the belief for each concept with evidence, and the attempt log behind it.
+app.get("/api/progress", (c) => c.json(repo.progress()));
+app.get("/api/progress/:key/attempts", (c) => c.json(repo.attemptLog(c.req.param("key"))));
+app.post("/api/progress/rebuild", (c) => c.json({ rebuilt: repo.rebuildBeliefs() }));
 app.get("/api/terms", (c) => c.json(repo.allTerms()));
 // What a lesson about this concept is told about the learner's vocabulary (for inspection).
 app.get("/api/concepts/:key/vocabulary", (c) =>
@@ -718,6 +723,7 @@ if (process.env.NODE_ENV === "production") {
 }
 
 repo.migrateLessons();
+repo.backfillAttempts();
 const interrupted = library.resetInterruptedParses();
 if (interrupted) console.log(`Marked ${interrupted} interrupted reference parse(s) as stopped.`);
 // Continue formula passes that a server stop interrupted.
