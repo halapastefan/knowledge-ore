@@ -23,14 +23,6 @@ export interface Section {
   guidingQuestion: string;
 }
 
-export interface Claim {
-  id: string;
-  text: string;
-  evidence: string;
-  strength: "strong" | "moderate" | "weak";
-  concepts: string[];
-}
-
 export interface SourceConcept {
   key: string;
   name: string;
@@ -82,7 +74,6 @@ export interface SourceDetail {
     error?: string | null;
   };
   sections: Section[];
-  claims: Claim[];
   concepts: SourceConcept[];
   notes: { id: string; kind: string; text: string; critique?: string; createdAt: string }[];
   path: string[];
@@ -336,6 +327,8 @@ export interface ConceptDetail {
   dependents: ConceptLink[];
   related: ConceptLink[];
   sources: { id: string; title: string; importance: string; hasPaperPart: boolean }[];
+  /** The lectures that use the concept; t = where the lecture first explains it. */
+  lectures: { id: string; title: string; courseTitle: string; importance: string; t: number | null }[];
   paperPart: PaperPart | null;
   readiness: Readiness | null;
   paperPartExists?: boolean;
@@ -398,10 +391,10 @@ export const api = {
     }),
   explain: (key: string, prompt: string, answer: string, sourceId?: string) =>
     call<Grade>("POST", `/api/concepts/${encodeURIComponent(key)}/explain`, { prompt, answer, sourceId }),
-  review: () =>
-    call<{ key: string; name: string; definition: string; mastery: Mastery; nextReview?: string; kind?: "review" | "practice" }[]>(
+  review: (all = false) =>
+    call<{ key: string; name: string; definition: string; mastery: Mastery; nextReview?: string | null; kind?: "review" | "practice" | null; due?: boolean }[]>(
       "GET",
-      "/api/review",
+      `/api/review${all ? "?all=1" : ""}`,
     ),
   progress: () => call<ProgressRow[]>("GET", "/api/progress"),
   attemptLog: (key: string) => call<AttemptLogRow[]>("GET", `/api/progress/${encodeURIComponent(key)}/attempts`),
@@ -443,4 +436,209 @@ export function evidenceUrl(e: Pick<Evidence, "kind" | "docId" | "page">): strin
   if (!e.docId) return null;
   const base = e.kind === "paper" ? `/api/sources/${e.docId}/pdf` : `/api/references/${e.docId}/pdf`;
   return e.page ? `${base}#page=${e.page}` : base;
+}
+
+// ---------- Courses of YouTube lectures ----------
+
+export interface Cue {
+  start: number;
+  dur: number;
+  text: string;
+}
+
+export interface Captions {
+  language: string;
+  kind: "manual" | "auto" | "pasted";
+  via: "youtube" | "yt-dlp" | "pasted";
+  cues: Cue[];
+}
+
+export interface CourseListItem {
+  id: string;
+  title: string;
+  description: string;
+  createdAt: string;
+  lectures: number;
+  cards: number;
+  due: number;
+}
+
+export interface LectureListItem {
+  id: string;
+  idx: number;
+  title: string;
+  videoId: string;
+  channel: string | null;
+  durationSec: number | null;
+  /** "kind:language", e.g. "auto:en"; null when the lecture has no captions. */
+  captions: string | null;
+  captionError: string | null;
+  watchedSec: number | null;
+  autoCards: "started" | "done" | "failed" | null;
+  conceptMap: "started" | "done" | "failed" | null;
+  notes: number;
+  cards: number;
+  due: number;
+}
+
+export interface CourseDetail {
+  course: { id: string; title: string; description: string; createdAt: string };
+  lectures: LectureListItem[];
+}
+
+export interface LectureNote {
+  id: string;
+  t: number;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type Rating = "again" | "hard" | "good" | "easy";
+
+export interface StudyCard {
+  id: string;
+  lectureId: string;
+  lectureTitle: string;
+  videoId: string;
+  question: string;
+  answer: string;
+  quote: string;
+  /** Where the answer is in the video (seconds); null when the quote was not found. */
+  t: number | null;
+  verified: boolean;
+  kind: string;
+  interval: number;
+  ease: number;
+  reps: number;
+  lapses: number;
+  nextReview: string;
+  lastReview: string | null;
+  createdAt: string;
+}
+
+export interface DueCard extends StudyCard {
+  /** The next interval (days) for each rating. */
+  intervals: Record<Rating, number>;
+}
+
+export interface LectureDetail {
+  lecture: {
+    id: string;
+    idx: number;
+    title: string;
+    videoId: string;
+    channel: string | null;
+    durationSec: number | null;
+    captions: string | null;
+    captionError: string | null;
+    watchedSec: number | null;
+  };
+  course: { id: string; title: string };
+  lectures: { id: string; idx: number; title: string }[];
+  captions: Captions | null;
+  notes: LectureNote[];
+  cards: StudyCard[];
+  /** The background run that writes questions; null when none runs or failed. */
+  cardJob: CardJob | null;
+  /** The background run that maps the lecture's concepts; null when none runs or failed. */
+  mapJob: CardJob | null;
+  /** The learning map (as for a paper); null before it exists. */
+  map: LectureMap | null;
+  /** The local copy of the video (yt-dlp). */
+  video: VideoStatus;
+}
+
+export interface LectureConcept {
+  key: string;
+  name: string;
+  definition: string;
+  mastery: Mastery;
+  importance: "core" | "supporting" | "background";
+  prerequisites: string[];
+  /** Where the lecture first explains the concept, in seconds; null for unnamed background. */
+  t: number | null;
+  hasLesson: boolean;
+}
+
+export interface LectureMap {
+  field: string;
+  tldr: string;
+  goals: string;
+  whyItMatters: string;
+  chapters: { title: string; start: number; gist: string; guidingQuestion: string }[];
+  concepts: LectureConcept[];
+  /** Concept keys in learning order: prerequisites first. */
+  path: string[];
+}
+
+export interface VideoStatus {
+  local: boolean;
+  size: number;
+  job: { running: boolean; percent: number; part: number; startedAt: string; error: string | null } | null;
+}
+
+export interface CardJob {
+  running: boolean;
+  startedAt: number;
+  error: string | null;
+}
+
+export const courseApi = {
+  list: () => call<CourseListItem[]>("GET", "/api/courses"),
+  create: (title: string, description: string) => call<{ id: string }>("POST", "/api/courses", { title, description }),
+  get: (id: string) => call<CourseDetail>("GET", `/api/courses/${id}`),
+  update: (id: string, title: string, description: string) => call("PUT", `/api/courses/${id}`, { title, description }),
+  remove: (id: string) => call("DELETE", `/api/courses/${id}`),
+  addLectures: (id: string, urls: string) =>
+    call<{ added: { id: string; title: string; captions: boolean; reason: string | null }[] }>(
+      "POST",
+      `/api/courses/${id}/lectures`,
+      { urls },
+    ),
+  lecture: (id: string) => call<LectureDetail>("GET", `/api/lectures/${id}`),
+  removeLecture: (id: string) => call("DELETE", `/api/lectures/${id}`),
+  moveLecture: (id: string, dir: -1 | 1) => call("POST", `/api/lectures/${id}/move`, { dir }),
+  refreshCaptions: (id: string) => call<{ captions: Captions }>("POST", `/api/lectures/${id}/captions/refresh`),
+  pasteCaptions: (id: string, text: string) => call<{ captions: Captions }>("PUT", `/api/lectures/${id}/captions`, { text }),
+  mapConcepts: (id: string) => call<{ job: CardJob }>("POST", `/api/lectures/${id}/concepts/map`),
+  rateConcepts: (id: string, ratings: { key: string; mastery: Mastery }[]) =>
+    call("POST", `/api/lectures/${id}/mastery`, { ratings }),
+  downloadVideo: (id: string) => call<VideoStatus>("POST", `/api/lectures/${id}/video/download`),
+  removeVideo: (id: string) => call<VideoStatus>("DELETE", `/api/lectures/${id}/video`),
+  videoUrl: (id: string) => `/api/lectures/${id}/video`,
+  progress: (id: string, sec: number) => call("PUT", `/api/lectures/${id}/progress`, { sec }),
+  addNote: (lectureId: string, t: number, text: string) =>
+    call<{ id: string }>("POST", `/api/lectures/${lectureId}/notes`, { t, text }),
+  updateNote: (id: string, text: string, t?: number) => call("PUT", `/api/notes/${id}`, { text, t }),
+  removeNote: (id: string) => call("DELETE", `/api/notes/${id}`),
+  generateCards: (lectureId: string, opts: { count?: number; focus?: string }) =>
+    call<{ job: CardJob }>("POST", `/api/lectures/${lectureId}/cards/generate`, opts),
+  addCard: (lectureId: string, question: string, answer: string, t?: number) =>
+    call<{ cards: StudyCard[] }>("POST", `/api/lectures/${lectureId}/cards`, { question, answer, t }),
+  updateCard: (id: string, question: string, answer: string) => call("PUT", `/api/cards/${id}`, { question, answer }),
+  removeCard: (id: string) => call("DELETE", `/api/cards/${id}`),
+  due: (courseId?: string) =>
+    call<DueCard[]>("GET", `/api/cards/due${courseId ? `?courseId=${encodeURIComponent(courseId)}` : ""}`),
+  dueCount: () => call<{ count: number }>("GET", "/api/cards/due/count"),
+  review: (id: string, rating: Rating, answer: string) =>
+    call<{ interval: number }>("POST", `/api/cards/${id}/review`, { rating, answer }),
+};
+
+/** "1:02:03" or "2:03". */
+export function clock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
+}
+
+/** A review interval in days, as "10 min", "5 h", "3 d", "2 mo". */
+export function intervalLabel(days: number): string {
+  if (days < 1 / 24) return `${Math.max(1, Math.round(days * 1440))} min`;
+  if (days < 1) return `${Math.round(days * 24)} h`;
+  if (days < 30) return `${Math.round(days)} d`;
+  if (days < 365) return `${Math.round(days / 30)} mo`;
+  return `${(days / 365).toFixed(1)} y`;
 }

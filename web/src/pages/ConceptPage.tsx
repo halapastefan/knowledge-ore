@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { api, type ConceptDetail } from "../api";
+import { api, clock, type ConceptDetail } from "../api";
 import ConceptStudy from "../components/ConceptStudy";
 import { ConceptChip, LevelBadge } from "../components/ui";
 
@@ -49,6 +49,20 @@ export default function ConceptPage() {
                 <div key={s.id}>
                   <Link to={`/source/${s.id}`}>{s.title}</Link> <span className="muted small">({s.importance})</span>
                   {s.hasPaperPart && <span className="muted small"> · has a paper part</span>}
+                </div>
+              ))}
+            </div>
+          )}
+          {detail.lectures?.length > 0 && (
+            <div className="side-block">
+              <h4>In lectures</h4>
+              {detail.lectures.map((l) => (
+                <div key={l.id}>
+                  <Link to={`/lecture/${l.id}${l.t !== null ? `?t=${l.t}` : ""}`}>{l.title}</Link>{" "}
+                  <span className="muted small">
+                    ({l.importance}
+                    {l.t !== null ? ` · at ${clock(l.t)}` : ""})
+                  </span>
                 </div>
               ))}
             </div>

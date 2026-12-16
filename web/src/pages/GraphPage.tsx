@@ -348,6 +348,7 @@ function InfoPanel({
   if (!node) return null;
 
   const isSource = node.kind === "source";
+  const isLecture = isSource && node.id.startsWith("lecture:");
   const color = COLORS[isSource ? "source" : (node.mastery ?? "unknown")];
   return (
     <div className="glass graph-panel">
@@ -355,14 +356,19 @@ function InfoPanel({
         ×
       </button>
       <div className="kicker" style={{ color }}>
-        {isSource ? "Paper" : MASTERY_LABEL[node.mastery ?? "unknown"]}
+        {isSource ? (isLecture ? "Lecture" : "Paper") : MASTERY_LABEL[node.mastery ?? "unknown"]}
       </div>
       <h2>{node.name}</h2>
       {isSource ? (
         <>
-          <p className="muted">{node.degree} core concepts are linked to this paper.</p>
-          <button className="primary" onClick={() => onOpen(`/source/${node.id}`)}>
-            Open paper
+          <p className="muted">
+            {node.degree} core concepts are linked to this {isLecture ? "lecture" : "paper"}.
+          </p>
+          <button
+            className="primary"
+            onClick={() => onOpen(isLecture ? `/lecture/${node.id.slice("lecture:".length)}` : `/source/${node.id}`)}
+          >
+            {isLecture ? "Open lecture" : "Open paper"}
           </button>
         </>
       ) : (

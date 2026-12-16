@@ -23,7 +23,7 @@ The design follows a few well-supported findings from learning science:
 
 ## The flow for one paper
 
-1. **Map**: the model reads the paper's text and gives a summary, problem, contribution, main claims (with evidence strength), structure, concepts.
+1. **Map**: the model reads the paper's text and gives a summary, problem, contribution, structure, concepts.
 2. **Diagnose**: rate each concept: new / heard of it / can explain it.
 3. **Learn**: a learning path of your gaps, in prerequisite order. Predict → layered lesson → explain back → feedback.
    Each lesson gets the full paper text and the best excerpts from your **References**, and cites them.
@@ -106,6 +106,39 @@ An undefined term in a lesson costs working memory. Two mechanisms handle it:
   mastery colour. Hover or click shows the definition and "Study this first". Code, links, headings and
   formulas are not marked; the concept of the current lesson is not marked in its own lesson.
 
+## Courses of YouTube lectures
+
+The **Courses** page holds courses made of YouTube lectures (`server/courses.ts`, `server/courseRoutes.ts`).
+
+- **Add lectures**: paste YouTube links, one per line. The server reads the title, length and captions
+  (`server/youtube.ts`): YouTube's player API with a mobile client, else `yt-dlp` when installed
+  (`KO_YTDLP`). It prefers captions by the uploader in `KO_CAPTION_LANG` (default `en`), then automatic
+  captions. Without captions, paste the transcript ("Show transcript" on YouTube, or SRT/VTT).
+- **Notes while watching**: a note gets the video time when you start typing (press `n` to start,
+  Ctrl+Enter saves). The video can pause while you write. Click a note's time to jump back.
+- **Videos that cannot be embedded**: the app opens a YouTube window and keeps a clock for note times.
+  Or click "Download the video with yt-dlp" (`server/videoDownload.ts`, needs `yt-dlp` and `ffmpeg`):
+  the file goes to `data/videos/<videoId>.mp4` (720p at most, `KO_VIDEO_HEIGHT`) and plays in the page.
+  This is for your own use only; YouTube's terms do not allow downloads.
+- **Questions**: when a lecture gets captions, the server writes question cards in the background;
+  "Write more questions" adds more. The model gets the captions (and your notes) and writes
+  one-idea question cards. Each card quotes the transcript; the server finds the quote in the captions
+  (no model involved) and takes the card's timestamp from it. A card whose quote is not found is marked.
+- **Concepts**: the same learning map as for a paper. The model reads the captions and lists the
+  lecture's parts (with start times) and its concepts with prerequisites and relations
+  (`extractLecture()`); they merge into the shared concept graph (`linkConcepts()`), so a concept
+  from a paper and from a lecture is one node with one mastery. It runs once, when a lecture gets
+  captions; "Map again" replaces it. The Concepts tab lists them in learning order, with ratings.
+- **Spaced repetition**: answer from memory, show the answer, rate Again / Hard / Good / Easy (keys 1–4).
+  Scheduling is SM-2 style (`nextState()`); new cards are due at once.
+
+```
+(:Course)-[:HAS_LECTURE]->(:Lecture {idx, videoId})      captions in data/lectures/<id>.json
+(:LectureNote {t, text})-[:ON]->(:Lecture)
+(:Card {question, answer, quote, t, ease, interval, reps, nextReview})-[:FROM]->(:Lecture)
+(:Lecture {tldr, goals, chapters})-[:USES {importance, t}]->(:Concept)
+```
+
 ## Setup
 
 Requirements: Node 20+, an [OpenRouter](https://openrouter.ai) API key, and (recommended)
@@ -176,7 +209,6 @@ data/       knowledge.rl (graph database) + pdfs/ and references/ (PDF + extract
 
 ```
 (:Source)-[:HAS_SECTION]->(:Section)
-(:Source)-[:MAKES]->(:Claim)-[:INVOLVES]->(:Concept)
 (:Source)-[:USES {importance, lesson}]->(:Concept)   lesson = the paper part of the lesson (JSON)
 (:Concept)-[:PREREQUISITE_OF]->(:Concept)
 (:Concept)-[:RELATED {type}]->(:Concept)

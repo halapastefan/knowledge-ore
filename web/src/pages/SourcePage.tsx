@@ -103,7 +103,6 @@ function useConceptIndex(data: SourceDetail) {
 
 function MapStep({ data }: { data: SourceDetail }) {
   const s = data.source;
-  const byKey = useConceptIndex(data);
   const groups: [string, SourceConcept["importance"]][] = [
     ["Assumed background", "background"],
     ["Supporting ideas", "supporting"],
@@ -129,31 +128,6 @@ function MapStep({ data }: { data: SourceDetail }) {
             <Md>{s.whyItMatters}</Md>
           </div>
         </div>
-        <h3>Main claims</h3>
-        {data.claims.map((c) => (
-          <div key={c.id} className="card claim">
-            <div className="row between">
-              <strong>{c.text}</strong>
-              <span className={`badge st-${c.strength}`}>{c.strength} evidence</span>
-            </div>
-            <p className="small muted">{c.evidence}</p>
-            <div className="chips">
-              {c.concepts.map((k) => {
-                const con = byKey.get(k);
-                return con ? <ConceptChip key={k} k={k} name={con.name} mastery={con.mastery} /> : null;
-              })}
-            </div>
-          </div>
-        ))}
-        <h3>Structure</h3>
-        <ol className="outline">
-          {data.sections.map((sec) => (
-            <li key={sec.id}>
-              <strong>{sec.title}</strong> <span className="muted small">p. {sec.pages}</span>
-              <div className="small">{sec.gist}</div>
-            </li>
-          ))}
-        </ol>
       </div>
       <aside className="side-col">
         {groups.map(([title, imp]) => {

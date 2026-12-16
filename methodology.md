@@ -19,7 +19,7 @@ The app is built on findings from learning science about how people learn a new 
 
 ### 1. Map (schema first)
 
-The model reads the full paper. It extracts the problem, the contribution, the sections, the claims with their evidence, and the concepts. Each concept gets a definition, an importance level and prerequisites. The app sorts the concepts into a learning path: background, then supporting, then core. Concepts merge across papers, so you learn "Residual connection" one time only.
+The model reads the full paper. It extracts the problem, the contribution, the sections, and the concepts. Each concept gets a definition, an importance level and prerequisites. The app sorts the concepts into a learning path: background, then supporting, then core. Concepts merge across papers, so you learn "Residual connection" one time only.
 
 ### 2. Diagnose (prior knowledge)
 
@@ -67,6 +67,25 @@ A concept that is not mastered comes back for **practice** after 6 hours (failed
 
 In review mode, the app hides the lesson until you try to recall the concept.
 
+## Evidence for each step
+
+The references come from the memory of the author and are not checked by a tool. Check a source before you rely on it. The strength column is a rough guide.
+
+| Step | Research | Strength |
+|---|---|---|
+| **Map** | Advance organizers (Ausubel, 1960; meta-analyses by Luiten et al., 1980, and Stone, 1983). Schema and context before text (Bartlett, 1932; Bransford and Johnson, 1972). Pre-training principle (Mayer). Concept maps (Nesbit and Adesope, 2006). | Small to moderate. It helps novices most. |
+| **Diagnose** | Expertise reversal effect (Kalyuga et al., 2003): guidance that helps a novice can hinder an expert. | Moderate |
+| **Learn: priming question** | Pretesting effect (Richland, Kornell and Kao, 2009). A wrong guess before the lesson helps later learning. | Moderate |
+| **Learn: generation** | Generation effect (Slamecka and Graf, 1978). | Strong |
+| **Learn: explain back** | Self-explanation (Chi et al., 1994). Illusion of explanatory depth (Rozenblit and Keil, 2002). | Moderate to strong |
+| **Learn: unknown terms** | Cognitive load (Sweller, 1988). Pre-training principle (Mayer). | Moderate |
+| **Learn: hard lock** | Mastery learning (Bloom, 1968; Kulik et al., 1990). | Moderate. The 80% limit is a design choice, not a research result. |
+| **Read** | Questions before and during reading (Rothkopf, 1970). | Small to moderate |
+| **Consolidate** | Retrieval practice (Roediger and Karpicke, 2006). | Strong |
+| **Review** | Spacing effect (Cepeda et al., 2006). | Strong. The exact intervals in the table are a design choice. |
+
+Retrieval practice and spacing have the strongest evidence. The Map step has the weakest evidence, so do not expect large gains from it alone.
+
 ## Known limits
 
 1. ~~The lesson does not get the paper text.~~ Fixed: the lesson gets the full paper text and cites it (see "Sources" in step 3).
@@ -75,3 +94,4 @@ In review mode, the app hides the lesson until you try to recall the concept.
 4. **There is no adaptation after a failed attempt.** The app does not give a different explanation when you fail.
 5. ~~The grading does not get the paper text.~~ Fixed: the grader checks your statements about the paper against the paper text, with verified quotes.
 6. **The quote check proves that a quote exists, not that it supports the statement.** A real quote can still be used for a wrong claim.
+7. **The map has no check.** The model writes the concepts and the definitions in the Map step, and the app does not check them against the paper. A wrong concept would mislead the learner at the start. Research shows that concept maps help most when the learner builds them.

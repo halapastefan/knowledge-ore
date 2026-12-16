@@ -11,6 +11,9 @@ import * as llm from "./llm.ts";
 import * as formulas from "./formulas.ts";
 import { doclingPython, pdfText, stopParsers, type ParserName } from "./pdf.ts";
 import * as repo from "./repo.ts";
+import { courseApi } from "./courseRoutes.ts";
+import * as courses from "./courses.ts";
+import { learningPath } from "./learningPath.ts";
 
 const app = new Hono();
 const pdfPath = (id: string) => path.join(PDF_DIR, `${id}.pdf`);
@@ -255,8 +258,9 @@ app.get("/api/concepts/:key", (c) => {
   const key = c.req.param("key");
   const requested = c.req.query("sourceId") || undefined;
   const sourceId = requested && repo.sourceUsesConcept(key, requested) ? requested : undefined;
-  const data = repo.getConcept(key, sourceId);
-  if (!data) return c.json({ error: "Not found" }, 404);
+  const found = repo.getConcept(key, sourceId);
+  if (!found) return c.json({ error: "Not found" }, 404);
+  const data = { ...found, lectures: courses.lecturesUsing(key) };
   data.concept.lesson = withFigures(data.concept.lesson);
   if (!sourceId) return c.json({ ...data, readiness: null });
   // Hard lock: a locked paper part is not sent at all.
@@ -675,7 +679,7 @@ app.delete("/api/references/:id", (c) => {
   return c.json({ ok: true });
 });
 
-app.get("/api/review", (c) => c.json(repo.dueReviews()));
+app.get("/api/review", (c) => c.json(c.req.query("all") === "1" ? repo.allReviews() : repo.dueReviews()));
 
 // Knowledge tracking: the belief for each concept with evidence, and the attempt log behind it.
 app.get("/api/progress", (c) => c.json(repo.progress()));
@@ -688,32 +692,8 @@ app.get("/api/concepts/:key/vocabulary", (c) =>
 );
 app.get("/api/graph", (c) => c.json(repo.fullGraph()));
 
-// ---------- Learning path ----------
-
-type PathConcept = { key: string; name: string; mastery: string; importance: string; prerequisites: string[] };
-
-/**
- * Order the paper's concepts so that every prerequisite comes before the concepts that need it
- * (a topological sort). Background concepts come first inside each level, core ideas last.
- */
-function learningPath(concepts: PathConcept[]) {
-  const byKey = new Map(concepts.map((c) => [c.key, c]));
-  const rank = { background: 0, supporting: 1, core: 2 } as Record<string, number>;
-  const ordered: PathConcept[] = [];
-  const state = new Map<string, "visiting" | "done">();
-  const visit = (c: PathConcept) => {
-    if (state.get(c.key)) return; // "visiting" means a cycle: skip the back edge
-    state.set(c.key, "visiting");
-    for (const p of c.prerequisites) {
-      const pc = byKey.get(p);
-      if (pc) visit(pc);
-    }
-    state.set(c.key, "done");
-    ordered.push(c);
-  };
-  [...concepts].sort((a, b) => (rank[a.importance] ?? 1) - (rank[b.importance] ?? 1)).forEach(visit);
-  return ordered.map((c) => c.key);
-}
+// Courses of YouTube lectures: notes while watching, question cards for spaced repetition.
+app.route("/api", courseApi);
 
 // ---------- Static frontend (production) ----------
 

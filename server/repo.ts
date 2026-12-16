@@ -8,8 +8,8 @@ import * as tracker from "./tracker.ts";
  * Knowledge graph model
  *
  *   (:Source)-[:HAS_SECTION]->(:Section)
- *   (:Source)-[:MAKES]->(:Claim)-[:INVOLVES]->(:Concept)
  *   (:Source)-[:USES {importance, lesson}]->(:Concept)
+ *   (:Lecture)-[:USES {importance, t}]->(:Concept)        (server/courses.ts)
  *   (:Concept)-[:PREREQUISITE_OF]->(:Concept)
  *   (:Concept)-[:RELATED {type}]->(:Concept)
  *   (:Note {kind})-[:ABOUT]->(:Concept | :Source)
@@ -67,10 +67,6 @@ export function markSourceFailed(id: string, error: string) {
 }
 
 export function saveExtraction(sourceId: string, ex: Extraction) {
-  const names = new Map(ex.concepts.map((c) => [conceptKey(c.name), c.name]));
-  const keyOf = (name: string) => conceptKey(name);
-  const known = (name: string) => names.has(keyOf(name));
-
   tx(() => {
     q(
       `MATCH (s:Source {id: $id})
@@ -98,71 +94,78 @@ export function saveExtraction(sourceId: string, ex: Extraction) {
       { id: sourceId, sections: ex.sections.map((s, idx) => ({ ...s, idx, id: randomUUID() })) },
     );
 
-    q(
-      `MATCH (s:Source {id: $id})
-       UNWIND $concepts AS it
-       MERGE (c:Concept {key: it.key})
-         ON CREATE SET c.name = it.name, c.definition = it.definition, c.mastery = 'unknown', c.createdAt = $at
-       MERGE (s)-[u:USES]->(c)
-       SET u.importance = it.importance`,
-      {
-        id: sourceId,
-        at: now(),
-        concepts: ex.concepts.map((c) => ({
-          key: keyOf(c.name),
-          name: c.name,
-          definition: c.definition,
-          importance: c.importance,
-        })),
-      },
-    );
-
-    const prereqs = ex.concepts.flatMap((c) =>
-      c.prerequisites
-        .filter((p) => known(p) && keyOf(p) !== keyOf(c.name))
-        .map((p) => ({ from: keyOf(p), to: keyOf(c.name) })),
-    );
-    q(
-      `UNWIND $edges AS e
-       MATCH (a:Concept {key: e.from}), (b:Concept {key: e.to})
-       MERGE (a)-[:PREREQUISITE_OF]->(b)`,
-      { edges: prereqs },
-    );
-
-    const related = ex.concepts.flatMap((c) =>
-      c.related
-        .filter((r) => known(r.name) && keyOf(r.name) !== keyOf(c.name))
-        .map((r) => ({ from: keyOf(c.name), to: keyOf(r.name), type: r.type })),
-    );
-    q(
-      `UNWIND $edges AS e
-       MATCH (a:Concept {key: e.from}), (b:Concept {key: e.to})
-       MERGE (a)-[r:RELATED]->(b)
-       SET r.type = e.type`,
-      { edges: related },
-    );
-
-    q(
-      `MATCH (s:Source {id: $id})
-       UNWIND $claims AS cl
-       CREATE (s)-[:MAKES]->(c:Claim {id: cl.id, idx: cl.idx, text: cl.text, evidence: cl.evidence, strength: cl.strength})
-       WITH c, cl
-       UNWIND cl.concepts AS k
-       MATCH (con:Concept {key: k})
-       MERGE (c)-[:INVOLVES]->(con)`,
-      {
-        id: sourceId,
-        claims: ex.claims.map((c, idx) => ({
-          id: randomUUID(),
-          idx,
-          text: c.text,
-          evidence: c.evidence,
-          strength: c.strength,
-          concepts: c.concepts.filter(known).map(keyOf),
-        })),
-      },
-    );
+    linkConcepts("Source", sourceId, ex.concepts);
   });
+}
+
+type ExtractedConcept = Extraction["concepts"][number];
+
+/**
+ * Merge extracted concepts into the shared graph and link them to their owner (a paper or a
+ * lecture): (owner)-[:USES {importance, ...}]->(:Concept), plus prerequisite and related edges
+ * between concepts of the list. Call it inside a transaction. `extra` adds properties to USES.
+ */
+export function linkConcepts(
+  label: "Source" | "Lecture",
+  ownerId: string,
+  concepts: ExtractedConcept[],
+  extra: (c: ExtractedConcept) => Record<string, unknown> = () => ({}),
+) {
+  const keyOf = (name: string) => conceptKey(name);
+  const names = new Set(concepts.map((c) => keyOf(c.name)));
+  const known = (name: string) => names.has(keyOf(name));
+  q(
+    `MATCH (s:${label} {id: $id})
+     UNWIND $concepts AS it
+     MERGE (c:Concept {key: it.key})
+       ON CREATE SET c.name = it.name, c.definition = it.definition, c.mastery = 'unknown', c.createdAt = $at
+     MERGE (s)-[u:USES]->(c)
+     SET u += it.props`,
+    {
+      id: ownerId,
+      at: now(),
+      concepts: concepts.map((c) => ({
+        key: keyOf(c.name),
+        name: c.name,
+        definition: c.definition,
+        props: { importance: c.importance, ...extra(c) },
+      })),
+    },
+  );
+
+  const prereqs = concepts.flatMap((c) =>
+    c.prerequisites
+      .filter((p) => known(p) && keyOf(p) !== keyOf(c.name))
+      .map((p) => ({ from: keyOf(p), to: keyOf(c.name) })),
+  );
+  q(
+    `UNWIND $edges AS e
+     MATCH (a:Concept {key: e.from}), (b:Concept {key: e.to})
+     MERGE (a)-[:PREREQUISITE_OF]->(b)`,
+    { edges: prereqs },
+  );
+
+  const related = concepts.flatMap((c) =>
+    c.related
+      .filter((r) => known(r.name) && keyOf(r.name) !== keyOf(c.name))
+      .map((r) => ({ from: keyOf(c.name), to: keyOf(r.name), type: r.type })),
+  );
+  q(
+    `UNWIND $edges AS e
+     MATCH (a:Concept {key: e.from}), (b:Concept {key: e.to})
+     MERGE (a)-[r:RELATED]->(b)
+     SET r.type = e.type`,
+    { edges: related },
+  );
+}
+
+/** Drop concepts that no paper or lecture uses and the learner never worked on. */
+export function dropUnusedConcepts() {
+  q(
+    `MATCH (c:Concept)
+     WHERE NOT (c)<-[:USES]-() AND NOT (c)<-[:ABOUT]-(:Note) AND c.mastery = 'unknown'
+     DETACH DELETE c`,
+  );
 }
 
 export function listSources() {
@@ -192,13 +195,6 @@ export function getSource(id: string) {
     "MATCH (:Source {id: $id})-[:HAS_SECTION]->(x:Section) RETURN x {.*} AS x ORDER BY x.idx",
     { id },
   ).map((r) => r.x);
-  const claims = q(
-    `MATCH (:Source {id: $id})-[:MAKES]->(c:Claim)
-     OPTIONAL MATCH (c)-[:INVOLVES]->(k:Concept)
-     WITH c, collect(k.key) AS concepts
-     RETURN c {.*, concepts: concepts} AS c ORDER BY c.idx`,
-    { id },
-  ).map((r) => r.c);
   const concepts = q<{
     key: string;
     name: string;
@@ -220,7 +216,7 @@ export function getSource(id: string) {
      RETURN n {.*} AS n ORDER BY n.createdAt DESC`,
     { id },
   ).map((r) => r.n);
-  return { source, sections, claims, concepts, notes };
+  return { source, sections, concepts, notes };
 }
 
 /** Remove extracted content (for a retry), but keep the source node and the learner's notes. */
@@ -247,12 +243,7 @@ export function deleteSource(id: string) {
        DETACH DELETE x, n, s`,
       { id },
     );
-    // Drop concepts that no source uses and the learner never worked on.
-    q(
-      `MATCH (c:Concept)
-       WHERE NOT (c)<-[:USES]-(:Source) AND NOT (c)<-[:ABOUT]-(:Note) AND c.mastery = 'unknown'
-       DETACH DELETE c`,
-    );
+    dropUnusedConcepts();
   });
 }
 
@@ -612,6 +603,20 @@ export function dueReviews() {
   );
 }
 
+/** Every concept: the due ones first (oldest first), then the others by next due time, then those without one. */
+export function allReviews() {
+  const at = now();
+  const rows = q<{ key: string; name: string; definition: string; mastery: string; nextReview: string | null; kind: string | null }>(
+    `MATCH (c:Concept)
+     RETURN c.key AS key, c.name AS name, c.definition AS definition, c.mastery AS mastery,
+            c.dueAt AS nextReview, c.dueKind AS kind`,
+  );
+  const rank = (r: { nextReview: string | null }) => (r.nextReview == null ? 2 : r.nextReview <= at ? 0 : 1);
+  return rows
+    .map((r) => ({ ...r, due: r.nextReview != null && r.nextReview <= at }))
+    .sort((a, b) => rank(a) - rank(b) || (a.nextReview ?? "").localeCompare(b.nextReview ?? "") || a.name.localeCompare(b.name));
+}
+
 /** Rebuild the belief of each concept (or of the given concepts) from its attempt log. Returns the count. */
 export function rebuildBeliefs(only?: Set<string>): number {
   const rows = q<{ key: string; kind: "attempt" | "rating"; at: string; score: number | null; mastery: Mastery | null }>(
@@ -730,16 +735,25 @@ export function saveSummary(sourceId: string, summary: string, critique: Critiqu
 export function fullGraph() {
   const concepts = q(
     `MATCH (c:Concept)
-     OPTIONAL MATCH (s:Source)-[:USES]->(c)
+     OPTIONAL MATCH (s)-[:USES]->(c)
      RETURN c.key AS id, c.name AS name, c.mastery AS mastery, count(s) AS sources`,
   );
-  const sources = q("MATCH (s:Source {status: 'ready'}) RETURN s.id AS id, s.title AS name");
+  // Papers, and lectures with a concept map ("lecture:<id>", so the page can open the lecture).
+  const sources = [
+    ...q("MATCH (s:Source {status: 'ready'}) RETURN s.id AS id, s.title AS name"),
+    ...q<{ id: string; name: string }>("MATCH (l:Lecture)-[:USES]->(:Concept) RETURN DISTINCT l.id AS id, l.title AS name").map(
+      (l) => ({ ...l, id: `lecture:${l.id}` }),
+    ),
+  ];
   const links = [
     ...q("MATCH (a:Concept)-[:PREREQUISITE_OF]->(b:Concept) RETURN a.key AS source, b.key AS target, 'prerequisite' AS type"),
     ...q("MATCH (a:Concept)-[:RELATED]->(b:Concept) RETURN a.key AS source, b.key AS target, 'related' AS type"),
     ...q(
       "MATCH (s:Source {status: 'ready'})-[u:USES]->(c:Concept) WHERE u.importance = 'core' RETURN s.id AS source, c.key AS target, 'uses' AS type",
     ),
+    ...q<{ source: string; target: string; type: string }>(
+      "MATCH (l:Lecture)-[u:USES]->(c:Concept) WHERE u.importance = 'core' RETURN l.id AS source, c.key AS target, 'uses' AS type",
+    ).map((r) => ({ ...r, source: `lecture:${r.source}` })),
   ];
   return {
     nodes: [

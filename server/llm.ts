@@ -171,14 +171,6 @@ export const ExtractionSchema = z.object({
       guidingQuestion: z.string().describe("A question the reader should be able to answer after this section"),
     }),
   ),
-  claims: z.array(
-    z.object({
-      text: z.string().describe("The claim, in plain words"),
-      evidence: z.string().describe("What evidence the paper gives for it"),
-      strength: z.enum(["strong", "moderate", "weak"]).describe("How well the evidence supports it"),
-      concepts: z.array(z.string()).describe("Names of concepts (from the concepts list) this claim depends on"),
-    }),
-  ),
   concepts: z.array(
     z.object({
       name: z.string().describe("Canonical, general name (e.g. 'gradient descent', not 'our GD variant')"),
@@ -209,7 +201,7 @@ export async function extractPaper(paperText: string, knownConcepts: string[]): 
 
 Concepts: list every concept a newcomer must understand to follow the paper's main argument (typically 12-30). Include the background concepts the authors assume but never explain; those are what newcomers lack. Prerequisites must form a DAG and refer only to names in the list.
 
-Sections: follow the paper's real structure. Use the [Page N] markers for page ranges. Claims: the 3-8 most important claims.
+Sections: follow the paper's real structure. Use the [Page N] markers for page ranges.
 
 ${known}`,
     { effort: "high", mayBeEmpty: ["year"] },
@@ -558,5 +550,135 @@ ${args.summary}
 """
 Compare it with the paper. Be specific and honest.`,
     { effort: "medium" },
+  );
+}
+
+// ---------- 6. Lectures: question cards from the captions ----------
+
+export const CardSetSchema = z.object({
+  cards: z
+    .array(
+      z.object({
+        kind: z
+          .enum(["definition", "why", "how", "compare", "example", "apply"])
+          .describe("definition = what is X; why = reason or motivation; how = mechanism or steps; compare = difference between two ideas; example = a concrete case from the lecture; apply = use the idea on a new case"),
+        question: z.string().describe("Markdown. One clear question that tests one idea. Answerable from memory without the video"),
+        answer: z.string().describe("Markdown. The answer the lecture supports, in 1-3 short sentences"),
+        quote: z
+          .string()
+          .max(400)
+          .describe("An exact copy of the transcript words that support the answer: ONE contiguous passage of 10-40 words, no timestamps, no ellipses"),
+      }),
+    )
+    .describe("The question cards, in the order of the lecture"),
+});
+export type CardSet = z.infer<typeof CardSetSchema>;
+
+/**
+ * Write spaced-repetition questions from a lecture transcript. Each card cites the transcript;
+ * the server finds the quote in the captions (mechanically) to get its timestamp.
+ */
+export async function generateCards(args: {
+  title: string;
+  courseTitle: string;
+  transcript: string;
+  count: number;
+  focus?: string;
+  notes: { t: string; text: string }[];
+  existing: string[];
+  background: string;
+  check?: (out: CardSet) => string | null;
+}): Promise<CardSet> {
+  const notes = args.notes.length
+    ? `The learner took these notes while watching (timestamp: note). Points they noted are important to them: cover them, and correct a note in your answer where the lecture says something different:
+${args.notes.map((n) => `- [${n.t}] ${n.text}`).join("\n")}
+`
+    : "";
+  const existing = args.existing.length
+    ? `These questions exist already. Do not repeat them or ask the same thing in other words:
+${args.existing.map((q) => `- ${q}`).join("\n")}
+`
+    : "";
+  return structured(
+    "lecture_cards",
+    CardSetSchema,
+    `<transcript>
+The captions of the lecture "${args.title}" (course: "${args.courseTitle}"). "[m:ss]" marks the time. Automatic captions can contain recognition errors: read past them, and write terms correctly in questions and answers.
+
+${args.transcript}
+</transcript>
+
+${notes}${existing}Write about ${args.count} question cards for spaced repetition about the lecture's content.
+${args.focus?.trim() ? `The learner asks you to focus on: ${args.focus.trim()}\n` : ""}
+Rules for good cards (minimum information principle):
+- Each card tests ONE idea. Split a list or a long explanation into several cards.
+- Test understanding, not wording: prefer "why" and "how" over trivia. Include a few "apply" or "compare" cards when the lecture supports them.
+- Cover the important ideas of the whole lecture, in order. Skip greetings, jokes, logistics and sponsor messages.
+- The question must make sense alone, months later, without the video: name the topic in the question. Do not write "in this video" or "the speaker".
+- The answer may use only what the lecture says. Do not add facts from your own knowledge.
+- "quote" is copied word for word from the transcript (ignore the [m:ss] markers): one contiguous passage, 10-40 words.
+
+${backgroundLine(args.background)}`,
+    { effort: "medium", check: args.check },
+  );
+}
+
+// ---------- 7. Lectures: a learning map from the captions ----------
+
+const conceptItem = ExtractionSchema.shape.concepts.element;
+
+export const LectureMapSchema = z.object({
+  field: z.string().describe("The field of the lecture, in plain words"),
+  tldr: z.string().describe("One or two plain-language sentences a newcomer understands: what the lecture teaches"),
+  goals: z.string().describe("Markdown list: what the learner can explain or do after the lecture (3-6 items)"),
+  whyItMatters: z.string(),
+  chapters: z
+    .array(
+      z.object({
+        title: z.string(),
+        start: z.string().describe('The time the chapter starts, from the [m:ss] markers, e.g. "12:30" or "1:02:05"'),
+        gist: z.string().describe("Two or three plain sentences: what this part of the lecture does"),
+        guidingQuestion: z.string().describe("A question the learner should be able to answer after this part"),
+      }),
+    )
+    .describe("The parts of the lecture, in order"),
+  concepts: z.array(
+    conceptItem.extend({
+      introducedAt: z
+        .string()
+        .describe('The time the lecture first explains or uses this concept, from the [m:ss] markers; "" for background it never names'),
+    }),
+  ),
+});
+export type LectureMap = z.infer<typeof LectureMapSchema>;
+
+/** The same learning map as for a paper (concepts, prerequisites, relations), from a lecture transcript. */
+export async function extractLecture(args: {
+  title: string;
+  courseTitle: string;
+  transcript: string;
+  knownConcepts: string[];
+  check?: (out: LectureMap) => string | null;
+}): Promise<LectureMap> {
+  const known = args.knownConcepts.length
+    ? `The learner's knowledge graph already contains these concepts. Reuse these exact names when the lecture uses the same idea:\n${args.knownConcepts.join("; ")}`
+    : "The learner's knowledge graph is empty.";
+  return structured(
+    "lecture_map",
+    LectureMapSchema,
+    `<transcript>
+The captions of the lecture "${args.title}" (course: "${args.courseTitle}"). "[m:ss]" marks the time. Automatic captions can contain recognition errors: read past them, and write terms correctly.
+
+${args.transcript}
+</transcript>
+
+Build a learning map of this lecture for a newcomer to its field.
+
+Concepts: list every concept a newcomer must understand to follow the lecture's main line (typically 10-30). Include the background concepts the lecturer assumes but never explains; those are what newcomers lack. Use canonical, general names. Prerequisites must form a DAG and refer only to names in the list. Skip logistics, jokes and course administration.
+
+Chapters: follow the lecture's real structure (typically one part for each 5-15 minutes). Take the start times from the [m:ss] markers.
+
+${known}`,
+    { effort: "high", mayBeEmpty: ["introducedAt"], check: args.check },
   );
 }
